@@ -399,6 +399,14 @@ frappe.ui.form.on('Service Report', {
             }, __("Aktionen"));
         }
 
+        if (!frm.is_new() && (frm.doc.docstatus === 0 || (frm.doc.docstatus === 1 && !frm.doc.delivery_note))) {
+            add_work_discount_button(frm);
+        } else if (frm.doc.docstatus === 1 && frm.doc.delivery_note) {
+            frappe.db.get_value('Delivery Note', frm.doc.delivery_note, 'docstatus').then(r => {
+                if (r.message && r.message.docstatus === 2) add_work_discount_button(frm);
+            });
+        }
+
         // AI Review Log button (System Manager only)
         if (frappe.user_roles.includes('System Manager')) {
             frm.add_custom_button(__('📊 KI-Review Protokoll'), function() {
@@ -785,6 +793,23 @@ frappe.ui.form.on('Service Report Reference', {
 });
 
 frappe.ui.form.on('Service Report Work',{
+    discount_reason(frm, cdt, cdn) {
+        let row = locals[cdt][cdn];
+        if (!row.discount_reason) return;
+        if (!row.discount) frappe.model.set_value(cdt, cdn, 'discount', 1);
+        frappe.db.get_value('Service Report Discount Reason', row.discount_reason, 'default_percentage').then(r => {
+            let pct = r.message && r.message.default_percentage;
+            if (pct) frappe.model.set_value(cdt, cdn, 'discount_percentage', pct);
+        });
+    },
+    discount(frm, cdt, cdn) {
+        let row = locals[cdt][cdn];
+        if (row.discount) return;
+        ['discount_reason', 'discount_remark', 'discount_note'].forEach(f => {
+            if (row[f]) frappe.model.set_value(cdt, cdn, f, '');
+        });
+        if (row.discount_percentage) frappe.model.set_value(cdt, cdn, 'discount_percentage', 0);
+    },
     work_add(frm, cdt, cdn) {
         let address = frm.doc.customer_address,
             service_type = frm.doc.report_type,
@@ -1492,4 +1517,152 @@ if (!frappe.ui.form.Form.prototype._review_submit_patched) {
                 });
         });
     };
+}
+
+
+function add_work_discount_button(frm) {
+    frm.add_custom_button('🏷️ ' + __('Discount / free of charge'), function() {
+        show_work_discount_dialog(frm);
+    }, __("Aktionen"));
+}
+
+function work_position_label(row) {
+    let when = row.begin ? frappe.datetime.str_to_user(row.begin) : '';
+    let text = $('<div>').html(row.description || '').text().trim();
+    if (text.length > 60) text = text.slice(0, 60) + '…';
+    let label = __('Pos {0}', [row.idx]) + (when ? ', ' + when : '') + (text ? ': ' + text : '');
+    if (row.discount && row.discount_note) label += ' [' + row.discount_note + ']';
+    return label;
+}
+
+function show_work_discount_dialog(frm) {
+    let rows = (frm.doc.work || []).slice().sort((a, b) => (a.idx || 0) - (b.idx || 0));
+    if (!rows.length) {
+        frappe.msgprint(__('No work positions found.'));
+        return;
+    }
+    let grid = frm.fields_dict.work.grid;
+    let selected = (grid.get_selected_children ? grid.get_selected_children() : []).map(r => r.name);
+    let preselect = selected.length ? selected : rows.map(r => r.name);
+    let current = rows.filter(r => preselect.includes(r.name) && r.discount);
+    let same = current.length === preselect.length && current.every(r =>
+        r.discount_reason === current[0].discount_reason
+        && flt(r.discount_percentage) === flt(current[0].discount_percentage)
+        && (r.discount_remark || '') === (current[0].discount_remark || ''));
+    let defaults = same && current.length ? current[0] : {};
+    let last_reason = defaults.discount_reason;
+
+    frappe.db.get_list('Service Report Discount Reason', {
+        filters: { enabled: 1 },
+        fields: ['name', 'title', 'default_percentage'],
+        order_by: 'sort_order asc, title asc',
+        limit: 50
+    }).then(reasons => {
+        let d = new frappe.ui.Dialog({
+            title: __('Discount / free of charge'),
+            fields: [
+                { fieldtype: 'HTML', fieldname: 'quick_select' },
+                {
+                    fieldtype: 'Link',
+                    fieldname: 'discount_reason',
+                    label: __('Discount Reason'),
+                    options: 'Service Report Discount Reason',
+                    default: defaults.discount_reason,
+                    get_query: () => ({ filters: { enabled: 1 } }),
+                    onchange: function() {
+                        let value = d.get_value('discount_reason');
+                        if (value === last_reason) return;
+                        last_reason = value;
+                        let reason = reasons.find(r => r.name === value);
+                        if (reason) d.set_value('discount_percentage', reason.default_percentage);
+                    }
+                },
+                { fieldtype: 'Percent', fieldname: 'discount_percentage', label: __('Discount (%)'), default: defaults.discount_percentage },
+                { fieldtype: 'Small Text', fieldname: 'discount_remark', label: __('Discount Remark'), description: __('Optional, shown to the customer.'), default: defaults.discount_remark },
+                {
+                    fieldtype: 'MultiCheck',
+                    fieldname: 'positions',
+                    label: __('Work Positions'),
+                    columns: 1,
+                    options: rows.map(r => ({ label: work_position_label(r), value: r.name, checked: preselect.includes(r.name) }))
+                }
+            ],
+            primary_action_label: __('Apply', null, 'Service Report Discount'),
+            primary_action(values) {
+                if (!values.discount_reason) {
+                    frappe.msgprint(__('Please select a discount reason.'));
+                    return;
+                }
+                let pct = flt(values.discount_percentage);
+                if (pct <= 0 || pct > 100) {
+                    frappe.msgprint(__('Discount must be greater than 0 and at most 100 %.'));
+                    return;
+                }
+                apply_work_discount(frm, d, values.positions || [], {
+                    discount: 1,
+                    discount_reason: values.discount_reason,
+                    discount_percentage: pct,
+                    discount_remark: values.discount_remark || ''
+                });
+            },
+            secondary_action_label: __('Remove discount'),
+            secondary_action() {
+                apply_work_discount(frm, d, d.get_values(true).positions || [], { discount: 0 });
+            }
+        });
+
+        let $wrap = d.fields_dict.quick_select.$wrapper.empty();
+        if (reasons.length) {
+            let $row = $('<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;"></div>');
+            reasons.forEach(r => {
+                let label = frappe.utils.escape_html(r.title) + ' (' + flt(r.default_percentage) + ' %)';
+                let $b = $('<button type="button" class="btn btn-sm btn-default"></button>').html(label);
+                $b.on('click', () => {
+                    d.set_value('discount_reason', r.name);
+                    d.set_value('discount_percentage', r.default_percentage);
+                });
+                $row.append($b);
+            });
+            $wrap.append($row);
+        }
+        d.show();
+    });
+}
+
+function apply_work_discount(frm, d, positions, values) {
+    if (!positions.length) {
+        frappe.msgprint(__('Please select at least one work position.'));
+        return;
+    }
+    if (frm.doc.docstatus === 1) {
+        frappe.call({
+            method: 'fieldservice.discounts.set_work_discount',
+            args: Object.assign({ service_report: frm.doc.name, rows: positions }, values),
+            freeze: true,
+            callback: () => {
+                d.hide();
+                frm.reload_doc();
+            }
+        });
+        return;
+    }
+    let rows = (frm.doc.work || []).filter(r => positions.includes(r.name));
+    rows.forEach(row => {
+        if (values.discount) {
+            row.discount = 1;
+            row.discount_reason = values.discount_reason;
+            row.discount_percentage = values.discount_percentage;
+            row.discount_remark = values.discount_remark;
+        } else {
+            row.discount = 0;
+            row.discount_reason = '';
+            row.discount_percentage = 0;
+            row.discount_remark = '';
+            row.discount_note = '';
+        }
+    });
+    frm.dirty();
+    frm.refresh_field('work');
+    d.hide();
+    frm.save();
 }
