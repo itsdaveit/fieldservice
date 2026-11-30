@@ -12,6 +12,7 @@ from fieldservice.api import get_amount_of_hours
 from fieldservice.validation import validate_service_report
 from fieldservice.review_pipeline import build_default_pipeline
 from fieldservice.references import sync_references
+from fieldservice.discounts import assert_discount_editable, normalize_work_discount
 
 FOLLOW_UP_FIELDS = (
 	"company",
@@ -45,6 +46,14 @@ MAX_CHAIN_LENGTH = 200
 
 
 class ServiceReport(Document):
+	def validate(self):
+		normalize_work_discount(self)
+		assert_discount_editable(self)
+
+	def before_update_after_submit(self):
+		normalize_work_discount(self)
+		assert_discount_editable(self)
+
 	def before_insert(self):
 		# An amendment continues the chain of the report it replaces
 		if self.amended_from and not self.previous_report:

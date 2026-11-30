@@ -6,6 +6,7 @@ from __future__ import unicode_literals
 import frappe
 from frappe import _
 from fieldservice.api import get_amount_of_hours
+from fieldservice.discounts import check_work_discount
 
 def check_work_duration(report_doc):
     """Check work duration and return error messages instead of throwing errors"""
@@ -73,6 +74,7 @@ _CHECKS = (
     check_empty_work_description,
     check_empty_service_type,
     check_empty_work_item_address,
+    check_work_discount,
 )
 
 

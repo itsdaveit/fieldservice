@@ -7,6 +7,8 @@ import frappe.handler
 import frappe.client
 from datetime import datetime, date, timedelta
 from frappe import _
+from frappe.utils import escape_html
+from fieldservice.discounts import apply_work_discount, get_work_discount, restore_delivery_note_discounts
 
 def get_work_units_for_position(work_position, report_type):
     #Logic for rounding and minimum Quantity: (TBD)
@@ -86,6 +88,7 @@ def get_items_from_sr_work(work_positions, report_doc):
                 frappe.throw(_("Work position {0} is charged with travel costs, but neither the position nor the report has an address.").format(work_position.idx))
             travel_costs_item = create_travel_item(travel_address, report_doc, work_position)
             if travel_costs_item:
+                apply_work_discount(travel_costs_item, work_position)
                 delivery_note_items.append(travel_costs_item)
             else:
                 frappe.throw(_("No route item has been added for the selected address <a href=\"/app/address/{0}\">{1}</a>").format(travel_address, travel_address))
@@ -108,6 +111,7 @@ def get_items_from_sr_work(work_positions, report_doc):
        
         description = "Titel: "+report_doc.titel+"<br>"+ work_position.description
         delivery_note_item.description = get_work_item_description(item_code, description, work_position.begin, work_position.end)
+        apply_work_discount(delivery_note_item, work_position)
         # if work_position.ignore_surcharges == 1:
         #     delivery_note_item.description = delivery_note_item.description + "<br>"+settings.ignore_surcharges_text
         # #print("###delivery_note_item####")
@@ -336,8 +340,11 @@ def create_delivery_note(service_report):
                 print(item.item_code, item.name, item.qty)
 
             DN = frappe.get_doc("Delivery Note", delivery_note_doc.insert().name)
+            needs_save = restore_delivery_note_discounts(DN, report_doc)
             if DN.taxes_and_charges and not DN.taxes:
                 DN.append_taxes_from_master()
+                needs_save = True
+            if needs_save:
                 DN.save()
             report_doc.delivery_note = DN.name
             report_doc.status = "Delivered"
@@ -372,6 +379,7 @@ def insert_surchargs_in_delivery_note(service_report):
         employee = service_report_doc.employee
         # Effective employee per work position (override or header), keyed by work position name
         wp_employee_map = {wp.name: (wp.employee or service_report_doc.employee) for wp in service_report_doc.work}
+        wp_map = {wp.name: wp for wp in service_report_doc.work}
         delivery_note = frappe.get_doc("Delivery Note", service_report_doc.delivery_note)
         customer_doc = frappe.get_doc("Customer", delivery_note.customer)
         surcharges_fur_current_surcharge_Determination = get_surcharges_fur_current_surcharge_Determination(customer_doc)
@@ -395,6 +403,10 @@ def insert_surchargs_in_delivery_note(service_report):
             count += 1
             item.idx = count
             price = item.rate
+            work_position = wp_map.get(item.against_service_report_item)
+            discount = get_work_discount(work_position) if item.get("service_report_discount_reason") else 0
+            if discount:
+                price = item.price_list_rate
             
             if item.agains_service_report and item.ignore_surcharges == 0 and item.service_report_item_begin:
                 surcharges_timeline, relevant_surcharge_dict = get_surcharges_timeline(surcharges_fur_current_surcharge_Determination, item, holidays)
@@ -408,6 +420,13 @@ def insert_surchargs_in_delivery_note(service_report):
                     for el in surcharge_item:
                         count += 1
                         el.rate = el.rate * price
+                        if discount:
+                            el.price_list_rate = el.rate
+                            el.rate = 0
+                            el.discount_percentage = discount
+                            el.service_report_discount_reason = item.service_report_discount_reason
+                            if work_position.discount_note:
+                                el.description = (el.description or "") + "<br><b>" + escape_html(work_position.discount_note) + "</b>"
                         el.idx = count
                         el.custom_created_from_service_report_item = item.name
                         delivery_note.append("items", el)
