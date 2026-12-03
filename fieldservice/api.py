@@ -299,6 +299,20 @@ def get_item_from_surcharge_in_percent(surcharge_dict,employee):
 def create_delivery_note_items(items):
     pass
 
+def apply_tax_template(doc):
+    """Server-side, ERPNext may leave the rows of the tax template out and only add 0 % rows
+    for the accounts of the item tax templates. Items without their own template are then untaxed."""
+    if not doc.taxes_and_charges:
+        return False
+    template = frappe.get_cached_doc("Sales Taxes and Charges Template", doc.taxes_and_charges)
+    kept = [row for row in doc.taxes if not row.get("set_by_item_tax_template")]
+    if not template.taxes or {row.account_head for row in kept} & {row.account_head for row in template.taxes}:
+        return False
+    doc.set("taxes", kept)
+    doc.append_taxes_from_master()
+    doc.append_taxes_from_item_tax_template()
+    return True
+
 @frappe.whitelist()
 def create_delivery_note(service_report):
     
@@ -341,8 +355,7 @@ def create_delivery_note(service_report):
 
             DN = frappe.get_doc("Delivery Note", delivery_note_doc.insert().name)
             needs_save = restore_delivery_note_discounts(DN, report_doc)
-            if DN.taxes_and_charges and not DN.taxes:
-                DN.append_taxes_from_master()
+            if apply_tax_template(DN):
                 needs_save = True
             if needs_save:
                 DN.save()
