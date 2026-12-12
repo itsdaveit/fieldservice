@@ -1,0 +1,69 @@
+{
+ "name": "Service Reports",
+ "description": "Service reports of the signed-in employee for the itsdave inside app: all drafts and everything changed in the last 60 days, with customers, addresses, contacts and sales items.",
+ "roles": ["Fieldservice User"],
+ "rules": [
+  {
+   "sync_doctype": "Employee",
+   "filters": [["user_id", "=", "%user%"]],
+   "fields": ["employee_name", "user_id", "company"],
+   "child_tables": "-",
+   "title_field": "employee_name"
+  },
+  {
+   "sync_doctype": "Customer",
+   "filters": [["disabled", "=", 0]],
+   "fields": ["customer_name", "customer_group", "territory", "customer_primary_address", "customer_primary_contact"],
+   "child_tables": "-",
+   "index_fields": ["customer_name"],
+   "search_fields": ["customer_name", "name"],
+   "title_field": "customer_name"
+  },
+  {
+   "sync_doctype": "Address",
+   "depends_on": "Customer",
+   "link_field": "links.link_name",
+   "fields": ["address_title", "address_type", "address_line1", "address_line2", "pincode", "city", "country", "is_primary_address", "is_shipping_address", "disabled"],
+   "child_tables": ["links"],
+   "index_fields": ["city"],
+   "search_fields": ["address_title", "address_line1", "city"],
+   "title_field": "address_title"
+  },
+  {
+   "sync_doctype": "Contact",
+   "depends_on": "Customer",
+   "link_field": "links.link_name",
+   "fields": ["first_name", "last_name", "full_name", "email_id", "phone", "mobile_no", "designation", "status"],
+   "child_tables": ["links"],
+   "search_fields": ["full_name", "email_id"],
+   "title_field": "full_name"
+  },
+  {
+   "sync_doctype": "Item",
+   "filters": [["disabled", "=", 0], ["is_sales_item", "=", 1]],
+   "fields": ["item_code", "item_name", "item_group", "stock_uom", "is_stock_item"],
+   "child_tables": ["barcodes"],
+   "index_fields": ["item_group", "barcodes.barcode"],
+   "search_fields": ["item_code", "item_name", "barcodes.barcode"],
+   "title_field": "item_name"
+  },
+  {
+   "sync_doctype": "Service Report Discount Reason",
+   "title_field": "name"
+  },
+  {
+   "sync_doctype": "Service Report",
+   "filters": [["employee", "=", "%employee%"]],
+   "or_filters": [["docstatus", "=", 0], ["modified", ">=", "%today-60%"]],
+   "fields": ["employee", "employee_name", "customer", "customer_name", "customer_address", "contact_person", "report_type", "titel", "company", "status", "delivery_note", "hours_sum", "auftrag", "externe_auftragsnummer", "remarks", "previous_report", "amended_from"],
+   "child_tables": ["work", "items"],
+   "index_fields": ["customer", "status", "report_type", "hours_sum", "work.begin"],
+   "search_fields": ["titel", "customer_name", "name", "work.description", "items.item_name"],
+   "title_field": "titel",
+   "writable": 1,
+   "allow_create": 1,
+   "allow_delete": 1,
+   "writable_fields": ["customer", "customer_address", "contact_person", "report_type", "titel", "auftrag", "externe_auftragsnummer", "remarks", "employee", "work", "items"]
+  }
+ ]
+}

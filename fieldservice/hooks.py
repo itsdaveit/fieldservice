@@ -60,6 +60,8 @@ app_include_js = [
 # before_install = "fieldservice.install.before_install"
 after_install = "fieldservice.setup.seed_reference_sources"
 
+itsdave_sync_profiles = ["sync_profiles/service_reports.json"]
+
 after_migrate = [
     "fieldservice.setup.sync_checklist_field",
 ]
